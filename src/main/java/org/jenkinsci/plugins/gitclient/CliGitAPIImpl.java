@@ -507,6 +507,29 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         args.add(trimmedUrl);
     }
 
+    private void addCheckedRefspec(@NonNull ArgumentListBuilder args, @CheckForNull RefSpec refspec)
+            throws GitException {
+        if (refspec == null) {
+            return;
+        }
+        addCheckedRefspec(args, refspec.toString());
+    }
+
+    /**
+     * SECURITY-4266: reject refspec strings that begin with '-', which git would
+     * interpret as options rather than refs, allowing option injection.
+     */
+    private void addCheckedRefspec(@NonNull ArgumentListBuilder args, @CheckForNull String refspec)
+            throws GitException {
+        if (refspec == null) {
+            return;
+        }
+        if (refspec.startsWith("-")) {
+            throw new GitException("Invalid refspec: " + refspec);
+        }
+        args.add(refspec);
+    }
+
     /**
      * fetch_.
      *
@@ -614,9 +637,7 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
 
                 if (refspecs != null) {
                     for (RefSpec rs : refspecs) {
-                        if (rs != null) {
-                            args.add(rs.toString());
-                        }
+                        addCheckedRefspec(args, rs);
                     }
                 }
 
@@ -671,9 +692,7 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         addCheckedRemoteUrl(args, url);
         if (refspec != null && refspec.length > 0) {
             for (RefSpec rs : refspec) {
-                if (rs != null) {
-                    args.add(rs.toString());
-                }
+                addCheckedRefspec(args, rs);
             }
         }
 
@@ -2925,11 +2944,7 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                 if (remote == null) {
                     throw new GitException("PushCommand requires a 'remote'");
                 }
-                args.add("push", remote.toPrivateASCIIString());
-
-                if (refspec != null) {
-                    args.add(refspec);
-                }
+                args.add("push");
 
                 if (force) {
                     args.add("-f");
@@ -2938,6 +2953,10 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                 if (tags) {
                     args.add("--tags");
                 }
+
+                addCheckedRemoteUrl(args, remote.toPrivateASCIIString());
+
+                addCheckedRefspec(args, refspec);
 
                 StandardCredentials cred = credentials.get(remote.toPrivateString());
                 if (cred == null) {
@@ -3896,9 +3915,7 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         args.add("push");
         addCheckedRemoteUrl(args, url);
 
-        if (refspec != null) {
-            args.add(refspec);
-        }
+        addCheckedRefspec(args, refspec);
 
         launchCommandWithCredentials(args, workspace, cred, uri);
         // Ignore output for now as there's many different formats
