@@ -182,6 +182,25 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
     private static final boolean USE_FORCE_FETCH =
             Boolean.parseBoolean(System.getProperty(CliGitAPIImpl.class.getName() + ".forceFetch", "true"));
 
+    /**
+     * Allow Git LFS credentials to be forwarded to any LFS endpoint, regardless of whether
+     * it matches the configured git remote origin.
+     *
+     * <p>By default (when this is {@code false}), credentials are only sent to a prompt whose
+     * URL matches the git remote's scheme, host, and port, preventing a repository-controlled
+     * {@code .lfsconfig} from redirecting LFS traffic to an attacker-controlled host
+     * (SECURITY-3718).
+     *
+     * <p>Set this to {@code true} only if your LFS objects are stored on a separate server from
+     * the git remote (e.g. a dedicated Artifactory or Nexus LFS instance) and you have no
+     * other way to supply those credentials. <strong>Enabling this property restores the
+     * vulnerable behavior and should be considered a temporary workaround.</strong>
+     *
+     * <p>To set: {@code -Dorg.jenkinsci.plugins.gitclient.CliGitAPIImpl.allowUnscopedLfsCredentials=true}
+     */
+    static boolean ALLOW_UNSCOPED_LFS_CREDENTIALS = Boolean.parseBoolean(
+            System.getProperty(CliGitAPIImpl.class.getName() + ".allowUnscopedLfsCredentials", "false"));
+
     private static final Logger LOGGER = Logger.getLogger(CliGitAPIImpl.class.getName());
 
     @Serial
@@ -2144,10 +2163,10 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                 knownHostsTemp = Files.createTempFile("known_hosts", "");
                 if (launcher.isUnix()) {
                     ssh = createUnixGitSSH(key, userName, knownHostsTemp);
-                    askpass = createUnixSshAskpass(sshUser, passphrase);
+                    askpass = createUnixSshAskpass(sshUser, passphrase, key);
                 } else {
                     ssh = createWindowsGitSSH(key, userName, knownHostsTemp);
-                    askpass = createWindowsSshAskpass(sshUser, passphrase);
+                    askpass = createWindowsSshAskpass(sshUser, passphrase, key);
                 }
 
                 env = new EnvVars(env);
@@ -2169,9 +2188,9 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                 usernameFile = createUsernameFile(userPass);
                 passwordFile = createPasswordFile(userPass);
                 if (launcher.isUnix()) {
-                    askpass = createUnixStandardAskpass(userPass, usernameFile, passwordFile);
+                    askpass = createUnixStandardAskpass(userPass, usernameFile, passwordFile, url);
                 } else {
-                    askpass = createWindowsStandardAskpass(userPass, usernameFile, passwordFile);
+                    askpass = createWindowsStandardAskpass(userPass, usernameFile, passwordFile, url);
                 }
 
                 env = new EnvVars(env);
@@ -2473,15 +2492,28 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         return "\"" + filename + "\"";
     }
 
-    private Path createWindowsSshAskpass(SSHUserPrivateKey sshUser, @NonNull Path passphrase) throws IOException {
+    /**
+     * Windows counterpart of {@link #createUnixSshAskpass}; see there for why only one prompt is
+     * answered. Note the comparison is {@code if} and not {@code if /i}: a file path is
+     * case-sensitive.
+     */
+    private Path createWindowsSshAskpass(SSHUserPrivateKey sshUser, @NonNull Path passphrase, @NonNull Path keyFile)
+            throws IOException {
         Path ssh = Files.createTempFile("pass", ".bat");
+        String expected = expectedPassphrasePrompt(keyFile);
         try (BufferedWriter w = Files.newBufferedWriter(ssh, Charset.forName(encoding))) {
             // avoid echoing command as part of the password
             w.write("@echo off");
             w.newLine();
-            w.write("type "
-                    + windowsArgEncodeFileName(passphrase.toAbsolutePath().toString()));
-            w.newLine();
+            if (!expected.isEmpty()) {
+                w.write("@setlocal enabledelayedexpansion");
+                w.newLine();
+                w.write("@set \"arg=%~1\"");
+                w.newLine();
+                w.write("@if \"!arg!\"==" + windowsArgEncodeFileName(expected) + " type "
+                        + windowsArgEncodeFileName(passphrase.toAbsolutePath().toString()));
+                w.newLine();
+            }
         }
         ssh.toFile().setExecutable(true, true);
         return ssh;
@@ -2497,27 +2529,168 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         return "'" + filename + "'";
     }
 
-    private Path createUnixSshAskpass(SSHUserPrivateKey sshUser, @NonNull Path passphrase) throws IOException {
+    /**
+     * The single prompt an SSH askpass will answer: the request to unlock the private key file we
+     * wrote. Compared case-sensitively, because a file path is case-sensitive -- unlike the host
+     * comparisons elsewhere in this class, where DNS makes folding correct.
+     *
+     * <p>Returns an empty string, answering nothing, when the path contains a single quote, since
+     * the generated script encloses it in single quotes.
+     */
+    private static String expectedPassphrasePrompt(@NonNull Path keyFile) {
+        String path = keyFile.toAbsolutePath().toString();
+        if (path.indexOf('\'') >= 0) {
+            return "";
+        }
+        return "Enter passphrase for key '" + path + "': ";
+    }
+
+    /**
+     * Generates the askpass that supplies an SSH private key passphrase.
+     *
+     * <p>It answers exactly one prompt: the request to unlock the key file we wrote. Answering
+     * whatever asks leaks the passphrase two ways. git-lfs will use SSH_ASKPASS to answer an
+     * <em>HTTP</em> credential prompt, so on a job authenticating over ssh a repository-controlled
+     * .lfsconfig pointing at an attacker host receives the passphrase. And a server offering
+     * password authentication prompts "user@host's password: ", which an unconditional askpass
+     * answers with the passphrase.
+     */
+    private Path createUnixSshAskpass(SSHUserPrivateKey sshUser, @NonNull Path passphrase, @NonNull Path keyFile)
+            throws IOException {
         Path ssh = createTempFile("pass", ".sh");
+        String expected = expectedPassphrasePrompt(keyFile);
         try (BufferedWriter w = Files.newBufferedWriter(ssh, Charset.forName(encoding))) {
             w.write("#!/bin/sh");
             w.newLine();
-            w.write("cat " + unixArgEncodeFileName(passphrase.toAbsolutePath().toString()));
-            w.newLine();
+            if (!expected.isEmpty()) {
+                // Exact comparison against the one prompt we expect. OpenSSH repeats the same
+                // wording when a passphrase is refused, so one form covers retries too.
+                w.write("if [ \"$1\" = " + unixArgEncodeFileName(expected) + " ]; then");
+                w.newLine();
+                w.write("  cat "
+                        + unixArgEncodeFileName(passphrase.toAbsolutePath().toString()));
+                w.newLine();
+                w.write("fi");
+                w.newLine();
+            }
         }
         return createNonBusyExecutable(ssh);
     }
 
-    private Path createWindowsStandardAskpass(
-            StandardUsernamePasswordCredentials creds, Path usernameFile, Path passwordFile) throws IOException {
+    /* Package protected for security testing */
+    Path createWindowsStandardAskpass(
+            StandardUsernamePasswordCredentials creds, Path usernameFile, Path passwordFile, URIish expectedOrigin)
+            throws IOException {
         Path askpass = createTempFile("pass", ".bat");
+        String origin = normalizeOriginHost(expectedOrigin);
         try (BufferedWriter w = Files.newBufferedWriter(askpass, Charset.forName(encoding))) {
-            w.write("@set arg=%~1");
+            if (ALLOW_UNSCOPED_LFS_CREDENTIALS) {
+                // Escape hatch: administrator has opted out of origin scoping.
+                // Credentials are served to any host — see ALLOW_UNSCOPED_LFS_CREDENTIALS.
+                w.write("@set arg=%~1");
+                w.newLine();
+                w.write("@if (%arg:~0,8%)==(Username) type "
+                        + windowsArgEncodeFileName(usernameFile.toAbsolutePath().toString()));
+                w.newLine();
+                w.write("@if (%arg:~0,8%)==(Password) type "
+                        + windowsArgEncodeFileName(passwordFile.toAbsolutePath().toString()));
+                w.newLine();
+                askpass.toFile().setExecutable(true, true);
+                return askpass;
+            }
+            w.write("@setlocal enabledelayedexpansion");
             w.newLine();
-            w.write("@if (%arg:~0,8%)==(Username) type "
+            // Quote the assignment so cmd.exe metacharacters (& | < > ^) in the prompt
+            // are stored literally instead of being interpreted during this parse. The
+            // prompt is attacker-influenced (it contains the .lfsconfig-derived URL), so
+            // an unquoted "set arg=%~1" would be a command-injection vector.
+            w.write("@set \"arg=%~1\"");
+            w.newLine();
+            // Normalize any double-quote in the value to a single quote. Two reasons:
+            //  1) Injection defense: the host check below echoes the value (quoted) into a
+            //     findstr pipe; a literal " could close that quoting and let &, |, <, > be
+            //     parsed as cmd operators (command injection).
+            //  2) git-lfs wraps the prompt URL in DOUBLE quotes ("... for \"https://HOST\":")
+            //     whereas git uses single quotes ("... for 'https://HOST':"). Both drive this
+            //     same GIT_ASKPASS. The findstr patterns below anchor on the single-quote
+            //     So converting " to ' .
+            w.write("@set \"arg=!arg:\"='!\"");
+            w.newLine();
+            // Only serve credentials when the prompt's URL matches the expected origin
+            // (scheme + host + port). Git prompts look like:
+            //   "Username for 'https://HOST':"            (no userinfo)
+            //   "Password for 'https://USER@HOST':"        (with userinfo)
+            // normalizeOriginHost returns "scheme://host[:port]". We require the origin
+            // to appear preceded by ' (no userinfo) or @ (with userinfo) and followed by
+            // ' (the closing quote). Anchoring prevents bypass via "github.com.attacker.com"
+            // or "https://github.com@attacker.com"; including the scheme prevents an
+            // https->http plaintext downgrade on the same host.
+            // When the origin is empty (e.g. file:// remote), no credentials are served.
+            if (origin.isEmpty()) {
+                w.write("@exit /b 1");
+            } else {
+                int sep = origin.indexOf("://");
+                String scheme = origin.substring(0, sep);
+                String hostPort = origin.substring(sep + 3);
+                // Escape findstr /R regex metacharacters. Without this, an IPv6 literal
+                // host like "[::1]" would be read as a regex character class, both
+                // breaking legitimate IPv6 remotes and matching unintended prompts.
+                String escapedScheme = findstrRegexEscape(scheme);
+                String escapedHostPort = findstrRegexEscape(hostPort);
+                // Echo the value double-quoted so any &, |, <, > in it are treated as
+                // literal text rather than cmd operators. Quotes were already stripped
+                // from arg above, so the value cannot break out of this quoting.
+                // Anchor on "for '" (git's stable prompt prefix) so a crafted prompt
+                // containing multiple quoted URLs cannot satisfy the gate via the second.
+                //
+                // Every accepted prompt shape is passed as its own /C: pattern to a single
+                // findstr, which ORs them:
+                //   no userinfo: for '<scheme>://<hostPort>'
+                //   userinfo:    for '<scheme>://<userinfo>@<hostPort>'
+                // The userinfo is restricted to [^'/] so an attacker cannot embed
+                // "...@<hostPort>'" later in a URL path to satisfy the match.
+                //
+                // Each shape is emitted twice, once with and once without an explicit default
+                // port, because git reproduces whatever the remote URL contained while
+                // normalizeOriginHost omits a default port. findstr's /R syntax has no grouping
+                // or "?" quantifier, so the alternatives are enumerated rather than expressed as
+                // one pattern. Both spellings name the same endpoint.
+                StringBuilder patterns = new StringBuilder();
+                for (String hostPortForm : hostPortForms(escapedHostPort, scheme)) {
+                    patterns.append(" /C:\"for '")
+                            .append(escapedScheme)
+                            .append("://")
+                            .append(hostPortForm)
+                            .append("'\"");
+                    patterns.append(" /C:\"for '")
+                            .append(escapedScheme)
+                            .append("://[^'/]*@")
+                            .append(hostPortForm)
+                            .append("'\"");
+                    // ...and the same two shapes with a path after the origin, for
+                    // credential.useHttpPath. The literal "/" is the boundary.
+                    patterns.append(" /C:\"for '")
+                            .append(escapedScheme)
+                            .append("://")
+                            .append(hostPortForm)
+                            .append("/[^' ]*'\"");
+                    patterns.append(" /C:\"for '")
+                            .append(escapedScheme)
+                            .append("://[^'/]*@")
+                            .append(hostPortForm)
+                            .append("/[^' ]*'\"");
+                }
+                w.write("@echo \"!arg!\" | findstr /R /I" + patterns + " >nul 2>&1");
+                w.newLine();
+                w.write("@if errorlevel 1 exit /b 1");
+            }
+            w.newLine();
+            // Use delayed expansion (!arg:~0,8!) so metacharacters in the prompt value
+            // are not interpreted during parsing.
+            w.write("@if \"!arg:~0,8!\"==\"Username\" type "
                     + windowsArgEncodeFileName(usernameFile.toAbsolutePath().toString()));
             w.newLine();
-            w.write("@if (%arg:~0,8%)==(Password) type "
+            w.write("@if \"!arg:~0,8!\"==\"Password\" type "
                     + windowsArgEncodeFileName(passwordFile.toAbsolutePath().toString()));
             w.newLine();
         }
@@ -2525,24 +2698,204 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         return askpass;
     }
 
-    private Path createUnixStandardAskpass(
-            StandardUsernamePasswordCredentials creds, Path usernameFile, Path passwordFile) throws IOException {
+    /* Package protected for security testing */
+    Path createUnixStandardAskpass(
+            StandardUsernamePasswordCredentials creds, Path usernameFile, Path passwordFile, URIish expectedOrigin)
+            throws IOException {
         Path askpass = createTempFile("pass", ".sh");
+        String origin = normalizeOriginHost(expectedOrigin);
         try (BufferedWriter w = Files.newBufferedWriter(askpass, Charset.forName(encoding))) {
             w.write("#!/bin/sh");
             w.newLine();
-            w.write("case \"$1\" in");
-            w.newLine();
-            w.write("Username*) cat "
-                    + unixArgEncodeFileName(usernameFile.toAbsolutePath().toString()) + " ;;");
-            w.newLine();
-            w.write("Password*) cat "
-                    + unixArgEncodeFileName(passwordFile.toAbsolutePath().toString()) + " ;;");
-            w.newLine();
-            w.write("esac");
-            w.newLine();
+            if (ALLOW_UNSCOPED_LFS_CREDENTIALS) {
+                // Escape hatch: administrator has opted out of origin scoping.
+                // Credentials are served to any host — see ALLOW_UNSCOPED_LFS_CREDENTIALS.
+                w.write("case \"$1\" in");
+                w.newLine();
+                w.write("Username*) cat "
+                        + unixArgEncodeFileName(usernameFile.toAbsolutePath().toString()) + " ;;");
+                w.newLine();
+                w.write("Password*) cat "
+                        + unixArgEncodeFileName(passwordFile.toAbsolutePath().toString()) + " ;;");
+                w.newLine();
+                w.write("esac");
+                w.newLine();
+            } else if (origin.isEmpty()) {
+                w.write("exit 1");
+                w.newLine();
+            } else {
+                // Only serve credentials when the prompt's URL matches the expected origin
+                // (scheme + host + port). Git prompts look like:
+                //   "Username for 'https://HOST':"            (no userinfo)
+                //   "Password for 'https://USER@HOST':"        (with userinfo)
+                // normalizeOriginHost returns "scheme://host[:port]". We match with grep -E
+                // (ERE) against the full quoted URL, anchored on the opening ' and closing '.
+                // A shell "case" glob cannot express "userinfo containing no slash" because
+                // its single "*" wildcard also spans slashes, which would let an attacker
+                // embed "...@HOST'" later in a URL path; ERE's [^/'] class handles it.
+                // Including the scheme prevents an https->http downgrade on the same host;
+                // the closing ' prevents "github.com.attacker.com" / "evilgithub.com" bypass.
+                int sep = origin.indexOf("://");
+                String scheme = origin.substring(0, sep); // e.g. "https"
+                String hostPort = origin.substring(sep + 3); // e.g. "github.com" or "host:8443"
+                String reScheme = ereEscape(scheme);
+                String reHostPort = ereEscape(hostPort);
+                // Anchored on "for '" (git's stable prompt prefix) so a crafted prompt
+                // containing multiple quoted URLs cannot satisfy the gate via the second
+                // URL. Userinfo limited to [^/'] prevents path-embedded "@HOST'" bypass.
+                // The default port is optional: git reproduces whatever the remote URL contained,
+                // while normalizeOriginHost omits a default port, so a remote written
+                // https://host:443/x would otherwise be withheld from its own origin. Both
+                // spellings name the same endpoint. A non-default port stays mandatory.
+                // The URL may carry a path when credential.useHttpPath is enabled, e.g.
+                //   Username for "https://github.com/owner/repo.git"
+                // so accept a path after the origin. The boundary is a literal "/": that is what
+                // keeps "github.com.attacker.com" and "github.com@attacker.com" out, since neither
+                // is followed by one. The path itself is not compared -- git and git-lfs encode it
+                // differently -- but it may contain neither a quote nor a space, so a prompt
+                // naming a second URL after ours cannot satisfy the gate. Neither tool can emit a
+                // space in a path (git percent-encodes it, git-lfs drops it).
+                String regex = "for '" + reScheme + "://([^/']*@)?" + reHostPort + optionalDefaultPortPattern(scheme)
+                        + "(/[^' ]*)?'";
+                // Match against $1 without echo/pipe re-parsing concerns: printf is a
+                // builtin and the value is passed as an argument, then grep reads stdin.
+                // git wraps the prompt URL in single quotes ("... for 'https://HOST':"), but
+                // git-lfs wraps it in DOUBLE quotes ("... for \"https://HOST\":"). Both drive
+                // this same GIT_ASKPASS, so a single-quote-only gate serves git's clone prompt
+                // yet silently withholds from git-lfs -- git lfs then falls back to anonymous
+                // and every HTTPS "LFS pull after checkout" fails. Normalize any double quote
+                // to a single quote (tr) before matching so the one anchored pattern accepts
+                // both prompt styles while keeping the closing-quote bypass protection.
+                w.write("if printf '%s' \"$1\" | tr '\"' \"'\" | grep -Eqi " + unixArgEncodeFileName(regex) + "; then");
+                w.newLine();
+                w.write("  case \"$1\" in");
+                w.newLine();
+                w.write("  Username*) cat "
+                        + unixArgEncodeFileName(usernameFile.toAbsolutePath().toString()) + " ;;");
+                w.newLine();
+                w.write("  Password*) cat "
+                        + unixArgEncodeFileName(passwordFile.toAbsolutePath().toString()) + " ;;");
+                w.newLine();
+                w.write("  esac");
+                w.newLine();
+                w.write("fi");
+                w.newLine();
+            }
         }
         return createNonBusyExecutable(askpass);
+    }
+
+    /**
+     * Returns the credential-scoping origin for {@code uri} as it appears in a git
+     * credential prompt: {@code scheme://host[:port]}. Credentials are only served
+     * to a prompt whose URL matches this exact scheme, host, and port.
+     *
+     * <p>The scheme is included so that an https credential is never sent to an http
+     * prompt (and vice versa): a repository-controlled {@code .lfsconfig} cannot
+     * downgrade an https remote to plaintext http on the same host to capture the
+     * credential. The port is included unless it is the default for the scheme.
+     *
+     * <p>Scope note: this binds the credential to the remote's origin (scheme + host
+     * + port), not to a specific path. As with standalone git's own credential
+     * helpers, a credential may still be presented to any path on the same origin.
+     * Path-level isolation within a single origin is intentionally out of scope.
+     *
+     * <p>Returns an empty string when the URI has no host (e.g. a {@code file://}
+     * remote), in which case no credentials are served to any prompt.
+     */
+    /* Package protected for security testing */
+    String normalizeOriginHost(URIish uri) {
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) {
+            return "";
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || scheme.isEmpty()) {
+            return "";
+        }
+        // Lowercase to give the expected origin a single canonical form. Note that git does
+        // NOT lowercase the host when it builds the prompt -- it echoes the URL as written,
+        // so "https://Git.Corp.Example.com/..." prompts for "Git.Corp.Example.com". The
+        // comparison against this value must therefore be case-insensitive, or a mixed-case
+        // remote is withheld from its own origin. See the grep -i / findstr /I below.
+        // DNS is case-insensitive, so folding host case cannot name a different destination.
+        scheme = scheme.toLowerCase(Locale.ROOT);
+        host = host.toLowerCase(Locale.ROOT);
+        int port = uri.getPort();
+        String hostPort;
+        if (port <= 0 || ("http".equals(scheme) && port == 80) || ("https".equals(scheme) && port == 443)) {
+            hostPort = host;
+        } else {
+            hostPort = host + ":" + port;
+        }
+        return scheme + "://" + hostPort;
+    }
+
+    /**
+     * An extended-regexp fragment matching an optional explicit default port for {@code scheme}:
+     * {@code (:443)?} for https, {@code (:80)?} for http, empty otherwise. Appended after the
+     * escaped host so that a remote written with its default port still matches.
+     */
+    private static String optionalDefaultPortPattern(String scheme) {
+        if ("https".equals(scheme)) {
+            return "(:443)?";
+        }
+        if ("http".equals(scheme)) {
+            return "(:80)?";
+        }
+        return "";
+    }
+
+    /**
+     * The host:port spellings to accept for {@code scheme}, for matchers that cannot express an
+     * optional group. Returns the bare host and, for http(s), the host with its default port
+     * appended. {@code escapedHostPort} must already be escaped for the target matcher.
+     *
+     * @see #optionalDefaultPortPattern for the {@code grep -E} equivalent
+     */
+    private static List<String> hostPortForms(String escapedHostPort, String scheme) {
+        if ("https".equals(scheme)) {
+            return List.of(escapedHostPort, escapedHostPort + ":443");
+        }
+        if ("http".equals(scheme)) {
+            return List.of(escapedHostPort, escapedHostPort + ":80");
+        }
+        return List.of(escapedHostPort);
+    }
+
+    /**
+     * Escapes POSIX extended-regular-expression metacharacters so {@code value} matches
+     * literally inside a {@code grep -E} pattern. Without this, an IPv6 literal host such
+     * as {@code [::1]} would be interpreted as a character class. Backslash is escaped
+     * first. The escaped pattern is later single-quoted for the shell by the caller.
+     */
+    private static String ereEscape(String value) {
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ("\\.[]{}()*+?^$|".indexOf(c) >= 0) {
+                sb.append('\\');
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Escapes {@code findstr /R} regex metacharacters so {@code value} matches literally.
+     * Without this, an IPv6 literal host such as {@code [::1]} would be interpreted as a
+     * regex character class. findstr treats a backslash-escaped metacharacter as literal.
+     */
+    private static String findstrRegexEscape(String value) {
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' || c == '.' || c == '*' || c == '[' || c == ']' || c == '^' || c == '$') {
+                sb.append('\\');
+            }
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     private Path createPassphraseFile(SSHUserPrivateKey sshUser) throws IOException {
@@ -2807,12 +3160,17 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
             throws GitException, InterruptedException {
 
         EnvVars freshEnv = new EnvVars(env);
-        // If we don't have credentials, but the requested URL requires them,
-        // it is possible for Git to hang forever waiting for interactive
-        // credential input. Prevent this by setting GIT_ASKPASS to "echo"
-        // if we haven't already set it.
+        // If we don't have credentials, but the requested URL requires them, it is possible for
+        // Git to hang forever waiting for interactive credential input.
+        //
+        // This used to be prevented by setting GIT_ASKPASS to "echo", which never hangs. But an
+        // askpass is called with the prompt as its argument and answers with its output, so "echo"
+        // answers every prompt with the prompt's own text: on a job with no credentials, a
+        // repository-controlled LFS endpoint received the prompt string as both username and
+        // password. Disabling terminal prompting gives the same no-hang guarantee without ever
+        // supplying a value.
         if (!env.containsKey("GIT_ASKPASS")) {
-            freshEnv.put("GIT_ASKPASS", "echo");
+            freshEnv.put("GIT_TERMINAL_PROMPT", "false");
         }
         /* Prepend extra git command line arguments if any */
         if (!extraGitCommandArguments.isEmpty()) {
