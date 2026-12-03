@@ -1094,7 +1094,14 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                     out.append('.');
                     break;
                 case '.':
-                    out.append("\\.");
+                case '+':
+                case '(':
+                case ')':
+                case '{':
+                case '}':
+                case '|':
+                case '$':
+                    out.append('\\').append(c);
                     break;
                 case '\\':
                     out.append("\\\\");
