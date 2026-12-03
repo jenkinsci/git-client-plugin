@@ -3358,6 +3358,32 @@ class GitClientTest {
         assertEquals(2, branches.size(), "\"git branch -a -v --no-abbrev\" output correctly parsed");
     }
 
+    /* Git allows these characters in ref names, so a name that has them matches only itself */
+    @Test
+    void testRefNamesWithRegularExpressionCharacters() throws Exception {
+        commitOneFile("similar names");
+        gitClient.tag("v1.30.11k3s1", "similar to v1.30.1+k3s1");
+        gitClient.branch("c17");
+        gitClient.branch("fixlogin");
+        ObjectId wanted = commitOneFile("wanted");
+        gitClient.tag("v1.30.1+k3s1", "tag with a plus sign");
+        for (String branch : new String[] {"c++17", "fix(login)", "release-{1}", "cost$1"}) {
+            gitClient.branch(branch);
+        }
+
+        String url = repoRoot.getAbsolutePath();
+        for (String ref : new String[] {
+            "refs/tags/v1.30.1+k3s1",
+            "refs/heads/c++17",
+            "refs/heads/fix(login)",
+            "refs/heads/release-{1}",
+            "refs/heads/cost$1"
+        }) {
+            assertThat(ref, gitClient.getHeadRev(url, ref), is(wanted));
+            assertThat(gitClient.getRemoteReferences(url, ref, false, false).keySet(), contains(ref));
+        }
+    }
+
     private boolean isWindows() {
         return File.pathSeparatorChar == ';';
     }
