@@ -4,7 +4,6 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
@@ -65,7 +64,10 @@ class CliGitAPISshAskpassTest {
     @Test
     void keyFromShortWorkspaceStaysInWorkspaceTemp() throws Exception {
         File workspace = new File(tempDir, "ws");
-        assumeTrue(workspace.getAbsolutePath().length() < 40, "temporary directory path is too long");
+        // Leave room for "@tmp/jenkins-gitclient-ssh", a random number of up to 20 digits and ".key"
+        assumeTrue(
+                workspace.getAbsolutePath().length() + 54 <= CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES,
+                "temporary directory path is too long");
         Path key = createKey(workspace);
         assertThat(key.getParent(), is(workspaceTemp(workspace)));
         assertServed(key, openSshPrompt(key));
@@ -75,11 +77,12 @@ class CliGitAPISshAskpassTest {
     void keyFromLongWorkspaceIsWrittenToShorterPath() throws Exception {
         File workspace = longWorkspace();
         Path key = createKey(workspace);
-        assertThat(key.getParent(), is(not(workspaceTemp(workspace))));
-        assertThat(
-                key.toAbsolutePath().toString().getBytes(StandardCharsets.UTF_8).length,
-                is(lessThanOrEqualTo(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES)));
-        assertServed(key, openSshPrompt(key));
+        assertThat(key.getParent(), is(systemTempDir()));
+        if (key.toAbsolutePath().toString().getBytes(StandardCharsets.UTF_8).length
+                <= CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES) {
+            // Not when the system temporary directory itself has a long path, as on some CI agents
+            assertServed(key, openSshPrompt(key));
+        }
     }
 
     @Test
@@ -102,10 +105,18 @@ class CliGitAPISshAskpassTest {
 
     private File longWorkspace() {
         File workspace = new File(tempDir, "w".repeat(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES));
-        String systemTemp = System.getProperty("java.io.tmpdir");
-        assumeTrue(systemTemp.length() < 50, "system temporary directory path is too long");
         assertThat(workspace.getAbsolutePath().length(), is(greaterThan(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES)));
         return workspace;
+    }
+
+    /**
+     * Where {@link Files#createTempFile} puts files. Not necessarily {@code java.io.tmpdir} as
+     * set by the build, because the JDK reads that property once at startup.
+     */
+    private static Path systemTempDir() throws Exception {
+        Path probe = Files.createTempFile("probe", null);
+        Files.delete(probe);
+        return probe.getParent();
     }
 
     private static Path workspaceTemp(File workspace) {
