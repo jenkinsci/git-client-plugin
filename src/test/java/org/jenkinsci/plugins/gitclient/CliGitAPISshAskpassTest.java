@@ -2,15 +2,24 @@ package org.jenkinsci.plugins.gitclient;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.cloudbees.jenkins.plugins.sshcredentials.SSHUserPrivateKey;
+import hudson.slaves.WorkspaceList;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,9 +28,10 @@ import org.junit.jupiter.api.io.TempDir;
  * Runs the generated SSH askpass script against the passphrase prompt OpenSSH prints.
  *
  * <p>OpenSSH formats that prompt as {@code "Enter passphrase for key '%.100s': "}
- * ({@code sshconnect2.c}), so a key file path longer than 100 characters appears truncated.
- * The key file is written below the workspace temporary directory, whose path easily exceeds
- * that length.
+ * ({@code sshconnect2.c}), so it cuts a key file path longer than 100 bytes short. The key file
+ * is normally written below the workspace temporary directory, whose path easily exceeds that
+ * length; the key must then be written somewhere shorter, so that the prompt still shows the
+ * complete path, including the random file name the askpass relies on.
  *
  * @see <a href="https://github.com/jenkinsci/git-client-plugin/issues/1813">issue 1813</a>
  */
@@ -32,57 +42,80 @@ class CliGitAPISshAskpassTest {
     @TempDir
     private File tempDir;
 
-    private CliGitAPIImpl cliGit;
     private Path passphraseFile;
+    private SSHUserPrivateKey credential;
+    private final List<Path> keys = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws Exception {
         assumeTrue(File.pathSeparatorChar == ':', "generated shell script requires a POSIX shell");
-        cliGit = new CliGitAPIImpl("git", tempDir, null, null);
         passphraseFile = new File(tempDir, "passphrase").toPath();
         Files.writeString(passphraseFile, PASSPHRASE + "\n", StandardCharsets.UTF_8);
+        credential = mock(SSHUserPrivateKey.class);
+        when(credential.getPrivateKeys()).thenReturn(List.of("not a real key"));
+    }
+
+    @AfterEach
+    void deleteKeys() throws Exception {
+        for (Path key : keys) {
+            Files.deleteIfExists(key);
+        }
     }
 
     @Test
-    void shortKeyPathIsAnswered() throws Exception {
-        Path key = keyPath(40);
+    void keyFromShortWorkspaceStaysInWorkspaceTemp() throws Exception {
+        File workspace = new File(tempDir, "ws");
+        assumeTrue(workspace.getAbsolutePath().length() < 40, "temporary directory path is too long");
+        Path key = createKey(workspace);
+        assertThat(key.getParent(), is(workspaceTemp(workspace)));
         assertServed(key, openSshPrompt(key));
     }
 
     @Test
-    void keyPathOfExactlyMaximumLengthIsAnswered() throws Exception {
-        Path key = keyPath(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_LENGTH);
-        assertServed(key, openSshPrompt(key));
-    }
-
-    @Test
-    void longKeyPathIsAnsweredWithTruncatedPrompt() throws Exception {
-        Path key = keyPath(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_LENGTH + 1);
-        assertServed(key, openSshPrompt(key));
-        key = keyPath(180);
+    void keyFromLongWorkspaceIsWrittenToShorterPath() throws Exception {
+        File workspace = longWorkspace();
+        Path key = createKey(workspace);
+        assertThat(key.getParent(), is(not(workspaceTemp(workspace))));
+        assertThat(
+                key.toAbsolutePath().toString().getBytes(StandardCharsets.UTF_8).length,
+                is(lessThanOrEqualTo(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES)));
         assertServed(key, openSshPrompt(key));
     }
 
     @Test
     void otherPromptsAreWithheld() throws Exception {
-        Path key = keyPath(180);
+        File workspace = longWorkspace();
+        Path key = createKey(workspace);
         assertWithheld(key, "git@example.com's password: ");
         assertWithheld(key, "Password for 'https://example.com': ");
         assertWithheld(key, openSshPrompt(Path.of("/tmp/some-other-key")));
+        // What a server could predict if the key stayed below the workspace: no random file name.
+        assertWithheld(key, openSshPrompt(workspaceTemp(workspace).resolve("jenkins-gitclient-ssh")));
     }
 
     // ------------------------------------------------------------------------------------ helpers
 
-    /** The prompt OpenSSH prints, formatted as {@code sshconnect2.c} does. */
+    /** The prompt OpenSSH prints, formatted as {@code sshconnect2.c} does (ASCII paths only). */
     private static String openSshPrompt(Path key) {
         return String.format("Enter passphrase for key '%.100s': ", key.toAbsolutePath());
     }
 
-    /** An absolute key file path of exactly {@code length} characters; the file need not exist. */
-    private static Path keyPath(int length) {
-        String suffix = "/jenkins-gitclient-ssh.key";
-        Path key = Path.of("/" + "d".repeat(length - suffix.length() - 1) + suffix);
-        assertThat(key.toAbsolutePath().toString().length(), is(length));
+    private File longWorkspace() {
+        File workspace = new File(tempDir, "w".repeat(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES));
+        String systemTemp = System.getProperty("java.io.tmpdir");
+        assumeTrue(systemTemp.length() < 50, "system temporary directory path is too long");
+        assertThat(workspace.getAbsolutePath().length(), is(greaterThan(CliGitAPIImpl.SSH_PROMPT_KEY_PATH_MAX_BYTES)));
+        return workspace;
+    }
+
+    private static Path workspaceTemp(File workspace) {
+        return Path.of(workspace.getAbsolutePath() + WorkspaceList.TMP_DIR_SUFFIX);
+    }
+
+    private Path createKey(File workspace) throws Exception {
+        CliGitAPIImpl cliGit = new CliGitAPIImpl("git", workspace, null, null);
+        Path key = cliGit.createSshKeyFile(credential);
+        keys.add(key);
         return key;
     }
 
@@ -95,12 +128,17 @@ class CliGitAPISshAskpassTest {
     }
 
     private String run(Path key, String prompt) throws Exception {
-        Path askpass = cliGit.createUnixSshAskpass(null, passphraseFile, key);
+        CliGitAPIImpl cliGit = new CliGitAPIImpl("git", tempDir, null, null);
+        Path askpass = cliGit.createUnixSshAskpass(credential, passphraseFile, key);
         ProcessBuilder pb = new ProcessBuilder(askpass.toAbsolutePath().toString(), prompt);
         pb.redirectErrorStream(true);
         Process process = pb.start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat("askpass must not hang", process.waitFor(30, TimeUnit.SECONDS), is(true));
-        return output;
+        try {
+            // The output is a single line, so waiting before reading cannot fill the pipe.
+            assertThat("askpass must not hang", process.waitFor(30, TimeUnit.SECONDS), is(true));
+            return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        } finally {
+            process.destroyForcibly();
+        }
     }
 }

@@ -211,10 +211,10 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
     static final String TIMEOUT_LOG_PREFIX = " # timeout=";
 
     /**
-     * Length to which OpenSSH truncates the key file path in its passphrase prompt:
+     * Longest key file path, in bytes, that OpenSSH prints in full in its passphrase prompt:
      * {@code "Enter passphrase for key '%.100s': "} in {@code sshconnect2.c}.
      */
-    static final int SSH_PROMPT_KEY_PATH_MAX_LENGTH = 100;
+    static final int SSH_PROMPT_KEY_PATH_MAX_BYTES = 100;
 
     private static final String INDEX_LOCK_FILE_PATH = ".git" + File.separator + "index.lock";
     transient Launcher launcher;
@@ -2411,8 +2411,15 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         }
     }
 
-    private Path createSshKeyFile(SSHUserPrivateKey sshUser) throws GitException, IOException {
+    /* Package protected for testing */
+    Path createSshKeyFile(SSHUserPrivateKey sshUser) throws GitException, IOException {
         Path key = createTempFile("ssh", ".key");
+        if (key.toAbsolutePath().toString().getBytes(StandardCharsets.UTF_8).length > SSH_PROMPT_KEY_PATH_MAX_BYTES) {
+            // OpenSSH would cut the path short in its passphrase prompt, losing the random file
+            // name the askpass relies on to answer only that prompt. Use a shorter path instead.
+            Files.delete(key);
+            key = createTempFileInSystemDir("jenkins-gitclient-ssh", ".key");
+        }
         try (BufferedWriter w = Files.newBufferedWriter(key, Charset.forName(encoding))) {
             List<String> privateKeys = sshUser.getPrivateKeys();
             for (String s : privateKeys) {
@@ -2541,9 +2548,6 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
      * wrote. Compared case-sensitively, because a file path is case-sensitive -- unlike the host
      * comparisons elsewhere in this class, where DNS makes folding correct.
      *
-     * <p>OpenSSH prints at most the first {@link #SSH_PROMPT_KEY_PATH_MAX_LENGTH} characters of
-     * the key file path, so a longer path is cut the same way here or the prompt never matches.
-     *
      * <p>Returns an empty string, answering nothing, when the path contains a single quote, since
      * the generated script encloses it in single quotes.
      */
@@ -2551,9 +2555,6 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         String path = keyFile.toAbsolutePath().toString();
         if (path.indexOf('\'') >= 0) {
             return "";
-        }
-        if (path.length() > SSH_PROMPT_KEY_PATH_MAX_LENGTH) {
-            path = path.substring(0, SSH_PROMPT_KEY_PATH_MAX_LENGTH);
         }
         return "Enter passphrase for key '" + path + "': ";
     }
