@@ -10,6 +10,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.cloudbees.jenkins.plugins.sshcredentials.SSHUserPrivateKey;
+import hudson.model.TaskListener;
 import hudson.slaves.WorkspaceList;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -124,7 +125,7 @@ class CliGitAPISshAskpassTest {
     }
 
     private Path createKey(File workspace) throws Exception {
-        CliGitAPIImpl cliGit = new CliGitAPIImpl("git", workspace, null, null);
+        CliGitAPIImpl cliGit = new CliGitAPIImpl("git", workspace, TaskListener.NULL, null);
         Path key = cliGit.createSshKeyFile(credential);
         keys.add(key);
         return key;
@@ -139,7 +140,7 @@ class CliGitAPISshAskpassTest {
     }
 
     private String run(Path key, String prompt) throws Exception {
-        CliGitAPIImpl cliGit = new CliGitAPIImpl("git", tempDir, null, null);
+        CliGitAPIImpl cliGit = new CliGitAPIImpl("git", tempDir, TaskListener.NULL, null);
         Path askpass = cliGit.createUnixSshAskpass(credential, passphraseFile, key);
         ProcessBuilder pb = new ProcessBuilder(askpass.toAbsolutePath().toString(), prompt);
         pb.redirectErrorStream(true);
