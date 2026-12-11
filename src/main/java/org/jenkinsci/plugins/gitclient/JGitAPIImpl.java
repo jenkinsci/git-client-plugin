@@ -727,6 +727,17 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         return url != null && unsupportedProtocol(url.toString());
     }
 
+    private static void configureFetchDepthAndConnectivity(FetchCommand fetch, boolean shallow, Integer depth) {
+        if (shallow) {
+            fetch.setDepth(depth == null ? 1 : depth);
+        } else {
+            // Validate object graph completeness for non-shallow fetches; JGit rejects shallow
+            // fetches when checkFetchedObjects is true because FetchProcess.askForIsComplete()
+            // returns transport.getDepth() == null.
+            fetch.setCheckFetchedObjects(true);
+        }
+    }
+
     /**
      * fetch_.
      *
@@ -822,12 +833,7 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                     fetch.setRefSpecs(allRefSpecs);
                     fetch.setRemoveDeletedRefs(shouldPrune);
                     setTransportTimeout(fetch, "fetch", timeout);
-                    if (shallow) {
-                        if (depth == null) {
-                            depth = 1;
-                        }
-                        fetch.setDepth(depth);
-                    }
+                    configureFetchDepthAndConnectivity(fetch, shallow, depth);
                     fetch.call();
                 } catch (GitAPIException e) {
                     throw new GitException(e);
@@ -872,6 +878,7 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
             }
             fetch.setRefSpecs(refSpecs);
             setTransportTimeout(fetch, "fetch", TIMEOUT);
+            configureFetchDepthAndConnectivity(fetch, false, null);
             fetch.call();
         } catch (GitAPIException e) {
             throw new GitException(e);
@@ -1732,12 +1739,7 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                                 .setTagOpt(tags ? TagOpt.FETCH_TAGS : TagOpt.NO_TAGS)
                                 .setRefSpecs(refspecs);
                         setTransportTimeout(fetch, "fetch", timeout);
-                        if (shallow) {
-                            if (depth == null) {
-                                depth = 1;
-                            }
-                            fetch.setDepth(depth);
-                        }
+                        configureFetchDepthAndConnectivity(fetch, shallow, depth);
                         fetch.call();
 
                         StoredConfig config = repository.getConfig();
