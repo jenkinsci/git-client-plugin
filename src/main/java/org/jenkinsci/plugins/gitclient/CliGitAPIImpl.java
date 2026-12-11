@@ -209,6 +209,13 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
     static final String SPARSE_CHECKOUT_FILE_DIR = ".git/info";
     static final String SPARSE_CHECKOUT_FILE_PATH = ".git/info/sparse-checkout";
     static final String TIMEOUT_LOG_PREFIX = " # timeout=";
+
+    /**
+     * Longest key file path, in bytes, that OpenSSH prints in full in its passphrase prompt:
+     * {@code "Enter passphrase for key '%.100s': "} in {@code sshconnect2.c}.
+     */
+    static final int SSH_PROMPT_KEY_PATH_MAX_BYTES = 100;
+
     private static final String INDEX_LOCK_FILE_PATH = ".git" + File.separator + "index.lock";
     transient Launcher launcher;
     TaskListener listener;
@@ -2404,8 +2411,15 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         }
     }
 
-    private Path createSshKeyFile(SSHUserPrivateKey sshUser) throws GitException, IOException {
+    /* Package protected for testing */
+    Path createSshKeyFile(SSHUserPrivateKey sshUser) throws GitException, IOException {
         Path key = createTempFile("ssh", ".key");
+        if (key.toAbsolutePath().toString().getBytes(StandardCharsets.UTF_8).length > SSH_PROMPT_KEY_PATH_MAX_BYTES) {
+            // OpenSSH would cut the path short in its passphrase prompt, losing the random file
+            // name the askpass relies on to answer only that prompt. Use a shorter path instead.
+            Files.delete(key);
+            key = createTempFileInSystemDir("jenkins-gitclient-ssh", ".key");
+        }
         try (BufferedWriter w = Files.newBufferedWriter(key, Charset.forName(encoding))) {
             List<String> privateKeys = sshUser.getPrivateKeys();
             for (String s : privateKeys) {
@@ -2554,8 +2568,10 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
      * .lfsconfig pointing at an attacker host receives the passphrase. And a server offering
      * password authentication prompts "user@host's password: ", which an unconditional askpass
      * answers with the passphrase.
+     *
+     * <p>Package protected for testing.
      */
-    private Path createUnixSshAskpass(SSHUserPrivateKey sshUser, @NonNull Path passphrase, @NonNull Path keyFile)
+    Path createUnixSshAskpass(SSHUserPrivateKey sshUser, @NonNull Path passphrase, @NonNull Path keyFile)
             throws IOException {
         Path ssh = createTempFile("pass", ".sh");
         String expected = expectedPassphrasePrompt(keyFile);
