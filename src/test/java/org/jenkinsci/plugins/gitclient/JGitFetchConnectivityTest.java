@@ -1,6 +1,7 @@
 package org.jenkinsci.plugins.gitclient;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
@@ -17,6 +18,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.GZIPInputStream;
 import org.eclipse.jgit.internal.storage.pack.PackWriter;
 import org.eclipse.jgit.lib.Constants;
@@ -77,6 +80,7 @@ class JGitFetchConnectivityTest {
     private byte[] incompletePackBytes;
     private String incompleteUrl;
     private String completeUrl;
+    private final AtomicInteger incompletePackServed = new AtomicInteger();
 
     static List<Arguments> gitImplementations() {
         return List.of(Arguments.of("git"), Arguments.of("jgit"), Arguments.of("jgitapache"));
@@ -101,7 +105,8 @@ class JGitFetchConnectivityTest {
         server.start();
 
         int port = server.getAddress().getPort();
-        String host = server.getAddress().getAddress().getHostAddress();
+        InetAddress address = server.getAddress().getAddress();
+        String host = address instanceof Inet6Address ? "[" + address.getHostAddress() + "]" : address.getHostAddress();
         incompleteUrl = "http://" + host + ":" + port + "/incomplete.git";
         completeUrl = "http://" + host + ":" + port + "/complete.git";
     }
@@ -129,6 +134,7 @@ class JGitFetchConnectivityTest {
                         .tags(false)
                         .execute());
 
+        assertThat(incompletePackServed.get(), is(greaterThan(0)));
         assertThat(readRefObjectId(clientDir, REMOTE_REF), is(nullValue()));
     }
 
@@ -145,6 +151,7 @@ class JGitFetchConnectivityTest {
                         .tags(false)
                         .execute());
 
+        assertThat(incompletePackServed.get(), is(greaterThan(0)));
         assertThat(readRefObjectId(clientDir, REMOTE_REF), is(nullValue()));
     }
 
@@ -162,6 +169,7 @@ class JGitFetchConnectivityTest {
 
         assertThrows(GitException.class, () -> client.fetch("origin", MAIN_REFSPEC));
 
+        assertThat(incompletePackServed.get(), is(greaterThan(0)));
         assertThat(readRefObjectId(clientDir, REMOTE_REF), is(nullValue()));
     }
 
@@ -285,6 +293,7 @@ class JGitFetchConnectivityTest {
             PacketLineOut pckOut = new PacketLineOut(out);
             pckOut.writeString("NAK\n");
             if (requestText.contains("done")) {
+                incompletePackServed.incrementAndGet();
                 if (requestText.contains("side-band-64k") || requestText.contains("side-band")) {
                     writePackOnSideBand(pckOut, incompletePackBytes);
                     pckOut.end();
