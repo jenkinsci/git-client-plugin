@@ -128,7 +128,7 @@ public class SmartCredentialsProvider extends CredentialsProvider {
         if (c == null) {
             c = defaultCredentials;
         }
-        if (c == null) {
+        if (c == null && uri != null) {
             Optional<Map.Entry<String, StandardCredentials>> optionalStringStandardCredentialsMapEntry =
                     specificCredentials.entrySet().stream()
                             .filter(stringStandardCredentialsEntry -> {
@@ -136,7 +136,8 @@ public class SmartCredentialsProvider extends CredentialsProvider {
                                     URI repoUri = new URI(stringStandardCredentialsEntry.getKey());
                                     return (uri.getScheme() != null
                                                     && uri.getScheme().equals(repoUri.getScheme()))
-                                            && uri.getHost().equals(repoUri.getHost())
+                                            && (uri.getHost() != null
+                                                    && uri.getHost().equals(repoUri.getHost()))
                                             && uri.getPort() == repoUri.getPort();
                                 } catch (URISyntaxException e) {
                                     // ignore
