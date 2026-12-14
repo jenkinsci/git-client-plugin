@@ -1998,12 +1998,10 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
 
         Set<String> tags = new HashSet<>();
         try (Repository repo = getRepository()) {
-            FileNameMatcher matcher = new FileNameMatcher(tagPattern, null);
+            List<FileNameMatcher> matchers = tagMatchers(tagPattern, null);
             Map<String, Ref> tagList = repo.getTags();
             for (String name : tagList.keySet()) {
-                matcher.reset();
-                matcher.append(name);
-                if (matcher.isMatch()) {
+                if (matchesAny(matchers, name)) {
                     tags.add(name);
                 }
             }
@@ -2023,13 +2021,11 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
 
         try (Repository repo = getRepository()) {
             Set<String> tags = new HashSet<>();
-            FileNameMatcher matcher = new FileNameMatcher(tagPattern, '/');
+            List<FileNameMatcher> matchers = tagMatchers(tagPattern, '/');
             List<Ref> refList = repo.getRefDatabase().getRefsByPrefix(R_TAGS);
             for (Ref ref : refList) {
                 String name = ref.getName().substring(R_TAGS.length());
-                matcher.reset();
-                matcher.append(name);
-                if (matcher.isMatch()) {
+                if (matchesAny(matchers, name)) {
                     tags.add(name);
                 }
             }
@@ -2037,6 +2033,28 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         } catch (IOException | InvalidPatternException e) {
             throw new GitException(e);
         }
+    }
+
+    /** One matcher for each space separated pattern in {@code tagPattern}. */
+    private static List<FileNameMatcher> tagMatchers(String tagPattern, Character invalidWildcardChar)
+            throws InvalidPatternException {
+        List<FileNameMatcher> matchers = new ArrayList<>();
+        for (String pattern : splitPatterns(tagPattern)) {
+            matchers.add(new FileNameMatcher(pattern, invalidWildcardChar));
+        }
+        return matchers;
+    }
+
+    /** True if {@code name} matches at least one of {@code matchers}. */
+    private static boolean matchesAny(List<FileNameMatcher> matchers, String name) {
+        for (FileNameMatcher matcher : matchers) {
+            matcher.reset();
+            matcher.append(name);
+            if (matcher.isMatch()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

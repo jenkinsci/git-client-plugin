@@ -2,6 +2,7 @@ package org.jenkinsci.plugins.gitclient;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
@@ -288,6 +289,20 @@ class GitAPITest {
         assertTrue(tags.contains("test"), "expected tag test not listed");
         assertTrue(tags.contains("another_test"), "expected tag another_tag not listed");
         assertFalse(tags.contains("yet_another"), "unexpected tag yet_another listed");
+    }
+
+    @Issue("JENKINS-36864")
+    @Test
+    void testListTagsWithSeveralPatterns() throws Exception {
+        workspace.commitEmpty("init");
+        workspace.tag("test");
+        workspace.tag("another_test");
+        workspace.tag("yet_another");
+        workspace.tag("release-1.0");
+        assertThat(testGitClient.getTagNames("yet_* release-*"), containsInAnyOrder("yet_another", "release-1.0"));
+        assertThat(testGitClient.getTagNames(" test   release-* "), containsInAnyOrder("test", "release-1.0"));
+        // a word that looks like an option is still only a pattern
+        assertThat(testGitClient.getTagNames("test --format=x"), containsInAnyOrder("test"));
     }
 
     @Test
@@ -785,6 +800,24 @@ class GitAPITest {
         assertTrue(tags.contains("test"), "expected tag test not listed");
         assertTrue(tags.contains("another_test"), "expected tag another_test not listed");
         assertFalse(tags.contains("yet_another"), "unexpected yet_another tag listed");
+    }
+
+    @Issue("JENKINS-36864")
+    @Test
+    void testRemoteListTagsWithSeveralPatterns() throws Exception {
+        WorkspaceWithRepo remote = new WorkspaceWithRepo(secondRepo.getRoot(), gitImplName, TaskListener.NULL);
+        remote.initializeWorkspace();
+        remote.commitEmpty("init");
+        remote.tag("test");
+        remote.tag("another_test");
+        remote.tag("yet_another");
+        remote.tag("release-1.0");
+
+        workspace.launchCommand(
+                "git", "remote", "add", "origin", remote.getGitFileDir().getAbsolutePath());
+        workspace.launchCommand("git", "fetch", "origin");
+        assertThat(
+                testGitClient.getRemoteTagNames("yet_* release-*"), containsInAnyOrder("yet_another", "release-1.0"));
     }
 
     @Test
