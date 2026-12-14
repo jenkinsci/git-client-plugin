@@ -4192,7 +4192,7 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         }
         addCheckedRemoteUrl(args, url);
         if (pattern != null) {
-            args.add(pattern);
+            args.add(splitPatterns(pattern));
         }
 
         StandardCredentials cred = credentials.get(url);

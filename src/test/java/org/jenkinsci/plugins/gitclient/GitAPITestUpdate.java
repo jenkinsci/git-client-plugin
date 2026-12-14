@@ -3,6 +3,7 @@ package org.jenkinsci.plugins.gitclient;
 import static java.util.Collections.unmodifiableList;
 import static org.apache.commons.lang3.StringUtils.isBlank;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasEntry;
@@ -1515,6 +1516,15 @@ abstract class GitAPITestUpdate {
             assertExceptionMessageContains(ge, "unexpected ls-remote output");
         }
         assertTrue(references.isEmpty());
+    }
+
+    @Issue("JENKINS-45989")
+    @Test
+    public void testGetRemoteReferencesWithSeveralPatterns() throws Exception {
+        String branch = "refs/heads/" + DEFAULT_MIRROR_BRANCH_NAME;
+        Map<String, ObjectId> references =
+                w.git.getRemoteReferences(remoteMirrorURL, branch + " git-client-1.0.0", false, false);
+        assertThat(references.keySet(), containsInAnyOrder(branch, "refs/tags/git-client-1.0.0"));
     }
 
     @Issue("JENKINS-23424")
