@@ -8,7 +8,6 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
-import static org.jenkinsci.plugins.gitclient.GitAPITest.getConfigNoSystemEnvVars;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.cloudbees.plugins.credentials.CredentialsScope;
@@ -72,7 +71,7 @@ abstract class GitAPITestUpdate {
     protected int submoduleUpdateTimeout = -1;
     protected final Random random = new Random();
 
-    protected final hudson.EnvVars env = getConfigNoSystemEnvVars();
+    protected final hudson.EnvVars env = new hudson.EnvVars();
 
     private static boolean firstRun = true;
 
