@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.io.FileUtils;
-import org.eclipse.jgit.util.SystemReader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -48,9 +47,10 @@ class FilePermissionsTest {
         if (isWindows()) {
             return;
         }
-        SystemReader.getInstance().getUserConfig().clear();
         repo = Files.createTempDirectory(null).toFile();
-        Git.with(listener, new hudson.EnvVars()).in(repo).getClient().init();
+        GitClient git = Git.with(listener, new hudson.EnvVars()).in(repo).getClient();
+        git.init();
+        new CliGitCommand(git).initializeRepository();
     }
 
     /**
