@@ -303,6 +303,11 @@ class GitAPITest {
         assertThat(testGitClient.getTagNames(" test   release-* "), containsInAnyOrder("test", "release-1.0"));
         // a word that looks like an option is still only a pattern
         assertThat(testGitClient.getTagNames("test --format=x"), containsInAnyOrder("test"));
+        // whitespace inside a bracket expression is part of the pattern
+        assertThat(
+                testGitClient.getTagNames("[! ]*"),
+                containsInAnyOrder("test", "another_test", "yet_another", "release-1.0"));
+        assertThat(testGitClient.getTagNames("yet_* rel[e ]ase-*"), containsInAnyOrder("yet_another", "release-1.0"));
     }
 
     @Test
@@ -818,6 +823,13 @@ class GitAPITest {
         workspace.launchCommand("git", "fetch", "origin");
         assertThat(
                 testGitClient.getRemoteTagNames("yet_* release-*"), containsInAnyOrder("yet_another", "release-1.0"));
+        // whitespace inside a bracket expression is part of the pattern
+        assertThat(
+                testGitClient.getRemoteTagNames("[! ]*"),
+                containsInAnyOrder("test", "another_test", "yet_another", "release-1.0"));
+        assertThat(
+                testGitClient.getRemoteTagNames("yet_* rel[e ]ase-*"),
+                containsInAnyOrder("yet_another", "release-1.0"));
     }
 
     @Test

@@ -213,6 +213,20 @@ class LegacyCompatibleGitAPIImplTest {
     }
 
     @Test
+    void testSplitPatterns() {
+        assertEquals(List.of("yet_*", "release-*"), LegacyCompatibleGitAPIImpl.splitPatterns(" yet_*   release-* "));
+        assertEquals(List.of("[! ]*"), LegacyCompatibleGitAPIImpl.splitPatterns("[! ]*"));
+        assertEquals(List.of("v[ 0-9]*", "rel[] ]*"), LegacyCompatibleGitAPIImpl.splitPatterns("v[ 0-9]* rel[] ]*"));
+        assertEquals(List.of("[[:alpha:] ]*"), LegacyCompatibleGitAPIImpl.splitPatterns("[[:alpha:] ]*"));
+        assertEquals(List.of("a\\ b"), LegacyCompatibleGitAPIImpl.splitPatterns("a\\ b"));
+        // an unclosed bracket is a plain character, so whitespace still separates
+        assertEquals(List.of("[a", "b"), LegacyCompatibleGitAPIImpl.splitPatterns("[a b"));
+        assertEquals(List.of("  "), LegacyCompatibleGitAPIImpl.splitPatterns("  "));
+        // git allows non ASCII spaces in ref names, so they stay in the pattern
+        assertEquals(List.of("v1\u3000*"), LegacyCompatibleGitAPIImpl.splitPatterns("v1\u3000*"));
+    }
+
+    @Test
     void testLsTreeThrows() {
         Class<? extends Exception> expectedExceptionClass =
                 git instanceof CliGitAPIImpl ? GitException.class : NullPointerException.class;
