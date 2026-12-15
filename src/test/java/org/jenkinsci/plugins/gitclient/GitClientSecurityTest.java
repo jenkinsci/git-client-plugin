@@ -316,6 +316,67 @@ class GitClientSecurityTest {
         }
     }
 
+    @Test
+    @Issue("SECURITY-4266")
+    void testPush_URIish() throws Exception {
+        URIish badRepoUrl = new URIish(badRemoteUrl.trim());
+        GitException e = assertThrows(
+                GitException.class,
+                () -> gitClient.push().to(badRepoUrl).ref("master").execute());
+        if (enableRemoteCheckUrl) {
+            assertThat(e.getMessage(), containsString("Invalid remote URL: " + badRepoUrl.toPrivateASCIIString()));
+        }
+    }
+
+    private static final String[] DASH_FETCH_REFSPECS = {
+        "--upload-pack=/usr/bin/id", "--upload-pack=touch /tmp/pwned", "-n", "--no-tags"
+    };
+
+    @Test
+    @Issue("SECURITY-4266")
+    void testFetch_DashRefspec() throws Exception {
+        URIish validRepoUrl = new URIish(SRC_REPO_DIR.getAbsolutePath());
+        for (String refspec : DASH_FETCH_REFSPECS) {
+            final String r = refspec;
+            GitException e = assertThrows(
+                    GitException.class,
+                    () -> gitClient
+                            .fetch_()
+                            .from(validRepoUrl, List.of(new RefSpec(r)))
+                            .execute());
+            assertThat(e.getMessage(), containsString("Invalid refspec: " + r));
+        }
+    }
+
+    private static final String[] DASH_REFSPECS = {
+        "--exec=/usr/bin/id", "--receive-pack=/usr/bin/id", "-n", "--dry-run", "-f", "--force"
+    };
+
+    @Test
+    @Issue("SECURITY-4266")
+    void testPush_DashRefspec() throws Exception {
+        URIish validRepoUrl = new URIish(SRC_REPO_DIR.getAbsolutePath());
+        for (String refspec : DASH_REFSPECS) {
+            final String r = refspec;
+            GitException e = assertThrows(
+                    GitException.class,
+                    () -> gitClient.push().to(validRepoUrl).ref(r).execute());
+            assertThat(e.getMessage(), containsString("Invalid refspec: " + r));
+        }
+    }
+
+    @Test
+    @Deprecated
+    @Issue("SECURITY-4266")
+    void testLegacyPush_DashRefspec() throws Exception {
+        URIish validRepoUrl = new URIish(SRC_REPO_DIR.getAbsolutePath());
+        for (String refspec : DASH_REFSPECS) {
+            final String r = refspec;
+            GitException e = assertThrows(GitException.class, () -> gitClient.push(validRepoUrl, r));
+            assertThat(e.getMessage(), containsString("Invalid refspec: " + r));
+        }
+    }
+
     private static File newFolder(File root, String... subDirs) throws Exception {
         String subFolder = String.join("/", subDirs);
         File result = new File(root, subFolder);
