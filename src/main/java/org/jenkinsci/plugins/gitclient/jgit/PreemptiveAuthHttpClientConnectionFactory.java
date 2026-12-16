@@ -25,7 +25,7 @@ public class PreemptiveAuthHttpClientConnectionFactory implements HttpConnection
 
     @Override
     public HttpConnection create(final URL url, final Proxy proxy) throws IOException {
-        return innerCreate(url, null);
+        return innerCreate(url, proxy);
     }
 
     protected HttpConnection innerCreate(final URL url, final Proxy proxy) {
