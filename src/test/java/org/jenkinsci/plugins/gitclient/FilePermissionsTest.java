@@ -1,6 +1,5 @@
 package org.jenkinsci.plugins.gitclient;
 
-import static org.jenkinsci.plugins.gitclient.GitAPITest.getConfigNoSystemEnvVars;
 import static org.junit.jupiter.api.Assertions.*;
 
 import hudson.model.TaskListener;
@@ -19,7 +18,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.io.FileUtils;
-import org.eclipse.jgit.util.SystemReader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -49,9 +47,10 @@ class FilePermissionsTest {
         if (isWindows()) {
             return;
         }
-        SystemReader.getInstance().getUserConfig().clear();
         repo = Files.createTempDirectory(null).toFile();
-        Git.with(listener, new hudson.EnvVars()).in(repo).getClient().init();
+        GitClient git = Git.with(listener, new hudson.EnvVars()).in(repo).getClient();
+        git.init();
+        new CliGitCommand(git).initializeRepository();
     }
 
     /**
@@ -68,11 +67,10 @@ class FilePermissionsTest {
     @BeforeAll
     static void computeDefaultBranchName() throws Exception {
         File configDir = Files.createTempDirectory("readGitConfig").toFile();
-        CliGitCommand getDefaultBranchNameCmd =
-                new CliGitCommand(Git.with(TaskListener.NULL, getConfigNoSystemEnvVars())
-                        .in(configDir)
-                        .using("git")
-                        .getClient());
+        CliGitCommand getDefaultBranchNameCmd = new CliGitCommand(Git.with(TaskListener.NULL, new hudson.EnvVars())
+                .in(configDir)
+                .using("git")
+                .getClient());
         String[] output = getDefaultBranchNameCmd.runWithoutAssert("config", "--get", "init.defaultBranch");
         for (String s : output) {
             String result = s.trim();
@@ -174,7 +172,7 @@ class FilePermissionsTest {
         Files.writeString(added.toPath(), content, StandardCharsets.UTF_8);
         assertTrue(added.exists(), fileName + " doesn't exist");
 
-        GitClient git = Git.with(listener, getConfigNoSystemEnvVars()).in(repo).getClient();
+        GitClient git = Git.with(listener, new hudson.EnvVars()).in(repo).getClient();
         git.add(fileName);
         git.commit("Added " + fileName);
         Path path = FileSystems.getDefault().getPath(added.getPath());
@@ -190,7 +188,7 @@ class FilePermissionsTest {
         assertTrue(modified.exists(), fileName + " doesn't exist");
         Files.writeString(modified.toPath(), content, StandardCharsets.UTF_8);
 
-        GitClient git = Git.with(listener, getConfigNoSystemEnvVars()).in(repo).getClient();
+        GitClient git = Git.with(listener, new hudson.EnvVars()).in(repo).getClient();
         git.add(fileName);
         git.commit("Modified " + fileName);
         assertTrue(modified.exists(), fileName + " doesn't exist");

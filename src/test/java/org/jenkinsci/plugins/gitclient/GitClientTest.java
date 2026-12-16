@@ -2857,7 +2857,7 @@ class GitClientTest {
         commitOneFile("A-Single-File-Commit");
         assertThat(
                 gitClient.getRemoteSymbolicReferences(repoRoot.getAbsolutePath(), null),
-                hasEntry(Constants.HEAD, "refs/heads/master"));
+                hasEntry(Constants.HEAD, "refs/heads/" + defaultBranchName));
     }
 
     @Test
@@ -2883,7 +2883,7 @@ class GitClientTest {
         commitOneFile("A-Single-File-Commit");
         assertThat(
                 gitClient.getRemoteSymbolicReferences(repoRoot.getAbsolutePath(), Constants.HEAD),
-                hasEntry(Constants.HEAD, "refs/heads/master"));
+                hasEntry(Constants.HEAD, "refs/heads/" + defaultBranchName));
     }
 
     @Test

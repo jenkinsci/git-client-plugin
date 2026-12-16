@@ -38,7 +38,6 @@ import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.transport.RemoteConfig;
 import org.eclipse.jgit.transport.URIish;
-import org.eclipse.jgit.util.SystemReader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -88,12 +87,6 @@ class GitAPITest {
     private GitClient testGitClient;
     private File testGitDir;
 
-    public static EnvVars getConfigNoSystemEnvVars() {
-        EnvVars envVars = new EnvVars();
-        envVars.put("GIT_CONFIG_NOSYSTEM", "1");
-        return envVars;
-    }
-
     static List<Arguments> gitObjects() {
         List<Arguments> arguments = new ArrayList<>();
         String[] gitImplNames = {"git", "jgit", "jgitapache"};
@@ -106,7 +99,6 @@ class GitAPITest {
 
     @BeforeAll
     static void loadLocalMirror() throws Exception {
-        SystemReader.getInstance().getUserConfig().clear();
         /* Prime the local mirror cache before other tests run */
         /* Allow 2-6 second delay before priming the cache */
         /* Allow other tests a better chance to prime the cache */
@@ -129,11 +121,10 @@ class GitAPITest {
     @BeforeAll
     static void computeDefaultBranchName() throws Exception {
         File configDir = Files.createTempDirectory("readGitConfig").toFile();
-        CliGitCommand getDefaultBranchNameCmd =
-                new CliGitCommand(Git.with(TaskListener.NULL, getConfigNoSystemEnvVars())
-                        .in(configDir)
-                        .using("git")
-                        .getClient());
+        CliGitCommand getDefaultBranchNameCmd = new CliGitCommand(Git.with(TaskListener.NULL, new EnvVars())
+                .in(configDir)
+                .using("git")
+                .getClient());
         String[] output = getDefaultBranchNameCmd.runWithoutAssert("config", "--get", "init.defaultBranch");
         for (String s : output) {
             String result = s.trim();
