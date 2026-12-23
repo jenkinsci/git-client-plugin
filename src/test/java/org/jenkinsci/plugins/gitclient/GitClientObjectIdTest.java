@@ -2,16 +2,26 @@ package org.jenkinsci.plugins.gitclient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 import hudson.EnvVars;
 import hudson.Launcher;
 import hudson.model.TaskListener;
+import hudson.plugins.git.GitAPI;
 import hudson.plugins.git.GitException;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.jgit.errors.InvalidObjectIdException;
 import org.junit.jupiter.api.Test;
@@ -104,5 +114,55 @@ class GitClientObjectIdTest {
         GitClient git = client("git");
         assertThrows(GitException.class, () -> git.revParseObjectId("refs/heads/missing"));
         assertThrows(GitException.class, () -> git.revParseObjectId("HEAD:fixture"));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "\n", "not-an-object-id", "12345", "a\nb"})
+    void rejectsMissingAndMalformedCommandOutput(String output) throws Exception {
+        CliGitAPIImpl git = spy(new CliGitAPIImpl("git", repository, TaskListener.NULL, env));
+        doReturn(output).when(git).launchCommand(eq("rev-parse"), eq("--verify"), anyString());
+        assertThrows(GitException.class, () -> git.revParseObjectId("HEAD"));
+    }
+
+    @Test
+    void legacyFacadeUsesConfiguredJGitBackend() throws Exception {
+        runGit("init");
+        commitFixture();
+        String expected = runGit("rev-parse", "HEAD");
+        List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+                .filter(argument -> argument.startsWith("-javaagent:") && argument.contains("jacoco"))
+                .forEach(command::add);
+        command.add("-D" + Git.class.getName() + ".useCLI=false");
+        command.add("-cp");
+        command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+        command.add(JGitBackend.class.getName());
+        command.add(repository.getAbsolutePath());
+        Path output = repository.toPath().resolve("jgit-backend-output");
+        Process process = new ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .redirectOutput(output.toFile())
+                .start();
+        try {
+            assertTrue(process.waitFor(60, TimeUnit.SECONDS), "JGit backend process timed out");
+            String result = Files.readString(output);
+            assertEquals(0, process.exitValue(), result);
+            assertEquals(expected, result.trim());
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    public static class JGitBackend {
+        @SuppressWarnings("deprecation")
+        public static void main(String[] arguments) throws Exception {
+            GitAPI git = new GitAPI(
+                    "git-executable-must-not-be-used", new File(arguments[0]), TaskListener.NULL, new EnvVars());
+            System.out.println(git.revParseObjectId("HEAD").name());
+        }
     }
 }
