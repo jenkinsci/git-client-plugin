@@ -671,6 +671,22 @@ public interface GitClient {
     ObjectId revParse(String revName) throws GitException, InterruptedException;
 
     /**
+     * Resolve a revision reference to a complete commit ID without depending on JGit's object ID representation.
+     *
+     * <p>The default implementation delegates to {@link #revParse(String)} for compatibility with existing clients.
+     * Command line Git supports both SHA-1 and SHA-256 repositories; JGit clients retain their existing SHA-1 support.
+     * This method alone does not enable SHA-256 support in consumers of the legacy {@link ObjectId} APIs.
+     *
+     * @param revName a complete commit ID or revision reference
+     * @return the complete commit ID
+     * @throws GitException if the revision cannot be resolved
+     * @throws InterruptedException if interrupted
+     */
+    default GitObjectId revParseObjectId(String revName) throws GitException, InterruptedException {
+        return new GitObjectId(revParse(revName).name());
+    }
+
+    /**
      * revList_.
      *
      * @return a {@link org.jenkinsci.plugins.gitclient.RevListCommand} object.

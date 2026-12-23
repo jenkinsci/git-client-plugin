@@ -675,6 +675,12 @@ class RemoteGitImpl implements GitClient, hudson.plugins.git.IGitAPI, Serializab
         return proxy.revParse(revName);
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public GitObjectId revParseObjectId(String revName) throws GitException, InterruptedException {
+        return proxy.revParseObjectId(revName);
+    }
+
     /**
      * revList_.
      *
