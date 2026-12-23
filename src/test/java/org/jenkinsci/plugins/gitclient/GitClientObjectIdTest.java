@@ -141,14 +141,15 @@ class GitClientObjectIdTest {
         command.add(JGitBackend.class.getName());
         command.add(repository.getAbsolutePath());
         Path output = repository.toPath().resolve("jgit-backend-output");
+        Path error = repository.toPath().resolve("jgit-backend-error");
         Process process = new ProcessBuilder(command)
-                .redirectErrorStream(true)
                 .redirectOutput(output.toFile())
+                .redirectError(error.toFile())
                 .start();
         try {
             assertTrue(process.waitFor(60, TimeUnit.SECONDS), "JGit backend process timed out");
             String result = Files.readString(output);
-            assertEquals(0, process.exitValue(), result);
+            assertEquals(0, process.exitValue(), result + Files.readString(error));
             assertEquals(expected, result.trim());
         } finally {
             if (process.isAlive()) {
@@ -162,6 +163,7 @@ class GitClientObjectIdTest {
         public static void main(String[] arguments) throws Exception {
             GitAPI git = new GitAPI(
                     "git-executable-must-not-be-used", new File(arguments[0]), TaskListener.NULL, new EnvVars());
+            System.err.println("Resolving HEAD through JGit");
             System.out.println(git.revParseObjectId("HEAD").name());
         }
     }
