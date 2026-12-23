@@ -127,6 +127,8 @@ class GitClientObjectIdTest {
 
     @Test
     void legacyFacadeUsesConfiguredJGitBackend() throws Exception {
+        repository = Files.createDirectory(repository.toPath().resolve("repository with spaces"))
+                .toFile();
         runGit("init");
         commitFixture();
         String expected = runGit("rev-parse", "HEAD");
@@ -140,9 +142,22 @@ class GitClientObjectIdTest {
         command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
         command.add(JGitBackend.class.getName());
         command.add(repository.getAbsolutePath());
+        Path arguments = repository.toPath().resolve("jgit backend arguments");
+        Files.writeString(
+                arguments,
+                String.join(
+                        "\n",
+                        command.subList(1, command.size()).stream()
+                                .map(argument -> "\""
+                                        + argument.replace("\\", "\\\\")
+                                                .replace("\"", "\\\"")
+                                                .replace("\n", "\\n")
+                                                .replace("\r", "\\r")
+                                        + "\"")
+                                .toList()));
         Path output = repository.toPath().resolve("jgit-backend-output");
         Path error = repository.toPath().resolve("jgit-backend-error");
-        Process process = new ProcessBuilder(command)
+        Process process = new ProcessBuilder(command.get(0), "@" + arguments)
                 .redirectOutput(output.toFile())
                 .redirectError(error.toFile())
                 .start();
