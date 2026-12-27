@@ -3004,8 +3004,9 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         if (parentPath == null) {
             return null;
         }
-        return new File(parentPath + "\\ssh.exe");
+        return new File(parentPath, "ssh.exe");
     }
+
     /**
      * Returns an executable file of ssh installed in Windows
      *
@@ -3047,38 +3048,46 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         // Search for git on the PATH, then look near it
         String gitPath = getPathToExe(gitExe);
         if (gitPath != null) {
-            sshexe = getSSHExeFromGitExeParentDir(
-                    gitPath.replace("/bin/", "/usr/bin/").replace("\\bin\\", "\\usr\\bin\\"));
-            if (sshexe != null && sshexe.exists()) {
-                return sshexe;
-            }
-            // In case we are using msysgit from the cmd directory
-            // instead of the bin directory, replace cmd with bin in
-            // the path while trying to find ssh.exe.
-            sshexe = getSSHExeFromGitExeParentDir(
-                    gitPath.replace("/cmd/", "/bin/").replace("\\cmd\\", "\\bin\\"));
-            if (sshexe != null && sshexe.exists()) {
-                return sshexe;
-            }
-            sshexe = getSSHExeFromGitExeParentDir(
-                    gitPath.replace("/cmd/", "/usr/bin/").replace("\\cmd\\", "\\usr\\bin\\"));
-            if (sshexe != null && sshexe.exists()) {
-                return sshexe;
-            }
-            sshexe = getSSHExeFromGitExeParentDir(
-                    gitPath.replace("/mingw64/", "/").replace("\\mingw64\\", "\\"));
-            if (sshexe != null && sshexe.exists()) {
-                return sshexe;
-            }
-            sshexe = getSSHExeFromGitExeParentDir(
-                    gitPath.replace("/mingw64/bin/", "/usr/bin/").replace("\\mingw64\\bin\\", "\\usr\\bin\\"));
-            if (sshexe != null && sshexe.exists()) {
+            sshexe = findSSHExecutableNearGitPath(gitPath);
+            if (sshexe != null) {
                 return sshexe;
             }
         }
 
         throw new RuntimeException(
                 "ssh executable not found. The git plugin only supports official git client https://git-scm.com/download/win");
+    }
+
+    /* Package protected for testing */
+    @CheckForNull
+    File findSSHExecutableNearGitPath(@NonNull String gitPath) {
+        // Check usr/bin relative to bin or cmd, plus MSYS2 toolchain subdirectories
+        // (including ucrt64 used by MinGit 2.56.0+ and clangarm64 on Windows ARM64).
+        String[][] pathMappings = {
+            {"/bin/", "/usr/bin/"},
+            {"/cmd/", "/bin/"},
+            {"/cmd/", "/usr/bin/"},
+            {"/mingw64/", "/"},
+            {"/mingw64/bin/", "/usr/bin/"},
+            {"/ucrt64/", "/"},
+            {"/ucrt64/bin/", "/usr/bin/"},
+            {"/mingw32/", "/"},
+            {"/mingw32/bin/", "/usr/bin/"},
+            {"/clangarm64/", "/"},
+            {"/clangarm64/bin/", "/usr/bin/"}
+        };
+        for (String[] mapping : pathMappings) {
+            String unixFrom = mapping[0];
+            String unixTo = mapping[1];
+            String winFrom = unixFrom.replace('/', '\\');
+            String winTo = unixTo.replace('/', '\\');
+            File sshexe = getSSHExeFromGitExeParentDir(
+                    gitPath.replace(unixFrom, unixTo).replace(winFrom, winTo));
+            if (sshexe != null && sshexe.exists()) {
+                return sshexe;
+            }
+        }
+        return null;
     }
 
     /* Package protected for security testing */
