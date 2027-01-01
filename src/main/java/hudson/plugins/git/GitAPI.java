@@ -15,6 +15,7 @@ import org.eclipse.jgit.transport.URIish;
 import org.jenkinsci.plugins.gitclient.CliGitAPIImpl;
 import org.jenkinsci.plugins.gitclient.Git;
 import org.jenkinsci.plugins.gitclient.GitClient;
+import org.jenkinsci.plugins.gitclient.GitObjectId;
 
 /**
  * Backward compatible class to match the one some plugins used from git-plugin.
@@ -419,6 +420,12 @@ public class GitAPI extends CliGitAPIImpl {
     @Override
     public ObjectId revParse(String revName) throws GitException, InterruptedException {
         return Git.USE_CLI ? super.revParse(revName) : jgit.revParse(revName);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public GitObjectId revParseObjectId(String revName) throws GitException, InterruptedException {
+        return Git.USE_CLI ? super.revParseObjectId(revName) : jgit.revParseObjectId(revName);
     }
 
     /** {@inheritDoc} */

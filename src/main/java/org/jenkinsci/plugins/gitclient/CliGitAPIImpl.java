@@ -1174,6 +1174,24 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
         return ObjectId.fromString(line);
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public GitObjectId revParseObjectId(String revName) throws GitException, InterruptedException {
+        if (revName == null || revName.isBlank() || revName.startsWith("-")) {
+            throw new GitException("Revision must be a nonempty reference, not a command option");
+        }
+        String result = launchCommand("rev-parse", "--verify", sanitize(revName + "^{commit}"));
+        String line = StringUtils.trimToNull(result);
+        if (line == null) {
+            throw new GitException("rev-parse no content returned for " + revName);
+        }
+        try {
+            return new GitObjectId(line);
+        } catch (IllegalArgumentException e) {
+            throw new GitException("Invalid object ID returned by rev-parse", e);
+        }
+    }
+
     /**
      * On Windows command prompt, '^' is an escape character (https://en.wikipedia.org/wiki/Escape_character#Windows_Command_Prompt)
      * This isn't a problem if 'git' we are executing is git.exe, because '^' is a special character only for the command processor,
