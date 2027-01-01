@@ -116,6 +116,7 @@ import org.eclipse.jgit.revwalk.RevObject;
 import org.eclipse.jgit.revwalk.RevSort;
 import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.revwalk.filter.AndRevFilter;
 import org.eclipse.jgit.revwalk.filter.MaxCountRevFilter;
 import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
@@ -1348,7 +1349,8 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
 
             @Override
             public ChangelogCommand max(int n) {
-                walk.setRevFilter(MaxCountRevFilter.create(n));
+                // Skip merges before counting, as git log --no-merges -n does
+                walk.setRevFilter(AndRevFilter.create(RevFilter.NO_MERGES, MaxCountRevFilter.create(n)));
                 return this;
             }
 
