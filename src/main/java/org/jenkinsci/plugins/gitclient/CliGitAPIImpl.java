@@ -4025,7 +4025,7 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
                 addCheckedRemoteUrl(args, remoteUrl);
             }
             if (tagPattern != null) {
-                args.add(tagPattern);
+                args.add(splitPatterns(tagPattern));
             }
             String result = launchCommandIn(args, workspace);
             Set<String> tags = new HashSet<>();
@@ -4046,7 +4046,12 @@ public class CliGitAPIImpl extends LegacyCompatibleGitAPIImpl {
     public Set<String> getTagNames(String tagPattern) throws GitException {
         try {
             ArgumentListBuilder args = new ArgumentListBuilder();
-            args.add("tag", "-l", tagPattern);
+            args.add("tag", "-l");
+            if (tagPattern != null) {
+                // "--" keeps a pattern that starts with "-" from being read as an option
+                args.add("--");
+                args.add(splitPatterns(tagPattern));
+            }
 
             String result = launchCommandIn(args, workspace);
 

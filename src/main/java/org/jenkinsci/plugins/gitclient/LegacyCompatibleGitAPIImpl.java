@@ -38,6 +38,91 @@ abstract class LegacyCompatibleGitAPIImpl extends AbstractGitAPIImpl implements 
     private HostKeyVerifierFactory hostKeyFactory;
 
     /**
+     * Splits a pattern argument into the patterns it holds. {@code git tag -l} and
+     * {@code git ls-remote} accept several patterns, and ref names cannot contain
+     * whitespace, so whitespace separates two patterns. Whitespace inside a glob
+     * bracket expression such as {@code [! ]} or after a backslash belongs to the
+     * pattern. A value made only of whitespace is returned unchanged.
+     *
+     * @param patterns one or more patterns separated by whitespace
+     * @return the individual patterns
+     */
+    static List<String> splitPatterns(String patterns) {
+        List<String> result = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int length = patterns.length();
+        int i = 0;
+        while (i < length) {
+            char c = patterns.charAt(i);
+            if (isAsciiWhitespace(c)) {
+                if (current.length() > 0) {
+                    result.add(current.toString());
+                    current.setLength(0);
+                }
+                i++;
+            } else if (c == '\\' && i + 1 < length) {
+                current.append(c).append(patterns.charAt(i + 1));
+                i += 2;
+            } else if (c == '[' && bracketEnd(patterns, i) >= 0) {
+                int end = bracketEnd(patterns, i);
+                current.append(patterns, i, end + 1);
+                i = end + 1;
+            } else {
+                current.append(c);
+                i++;
+            }
+        }
+        if (current.length() > 0) {
+            result.add(current.toString());
+        }
+        if (result.isEmpty()) {
+            return List.of(patterns);
+        }
+        return result;
+    }
+
+    /**
+     * Only ASCII whitespace separates patterns, because git allows other space characters in ref names.
+     */
+    private static boolean isAsciiWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B';
+    }
+
+    /**
+     * Finds the end of the glob bracket expression that opens at {@code start}.
+     *
+     * @param pattern the pattern
+     * @param start index of the opening {@code [}
+     * @return index of the closing {@code ]}, or -1 if the bracket is not closed
+     */
+    private static int bracketEnd(String pattern, int start) {
+        int length = pattern.length();
+        int i = start + 1;
+        if (i < length && (pattern.charAt(i) == '!' || pattern.charAt(i) == '^')) {
+            i++;
+        }
+        if (i < length && pattern.charAt(i) == ']') {
+            // a "]" right after the opening bracket is a member, not the end
+            i++;
+        }
+        while (i < length) {
+            char c = pattern.charAt(i);
+            if (c == ']') {
+                return i;
+            }
+            if (c == '\\' && i + 1 < length) {
+                i += 2;
+            } else if (c == '[' && i + 1 < length && pattern.charAt(i + 1) == ':') {
+                int classEnd = pattern.indexOf(":]", i + 2);
+                i = classEnd >= 0 ? classEnd + 2 : i + 1;
+            } else {
+                i++;
+            }
+        }
+        return -1;
+    }
+
+    /**
      * isBareRepository.
      *
      * @return true if this repository is a bare repository

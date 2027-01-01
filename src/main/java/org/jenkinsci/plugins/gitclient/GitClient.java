@@ -547,7 +547,8 @@ public interface GitClient {
     /**
      * getTagNames.
      *
-     * @param tagPattern a {@link java.lang.String} object.
+     * @param tagPattern one or more glob patterns separated by whitespace. A tag is returned if it
+     *     matches any of them. {@code null} returns all tags.
      * @return a {@link java.util.Set} object.
      * @throws hudson.plugins.git.GitException if underlying git operation fails.
      * @throws java.lang.InterruptedException if interrupted.
@@ -556,7 +557,8 @@ public interface GitClient {
     /**
      * getRemoteTagNames.
      *
-     * @param tagPattern a {@link java.lang.String} object.
+     * @param tagPattern one or more glob patterns separated by whitespace. A tag is returned if it
+     *     matches any of them. {@code null} returns all tags.
      * @return a {@link java.util.Set} object.
      * @throws hudson.plugins.git.GitException if underlying git operation fails.
      * @throws java.lang.InterruptedException if interrupted.
