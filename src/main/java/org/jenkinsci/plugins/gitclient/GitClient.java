@@ -632,7 +632,8 @@ public interface GitClient {
      * @param remoteRepoUrl
      *      Remote repository URL.
      * @param pattern
-     *      Only references matching the given pattern are displayed.
+     *      One or more patterns separated by whitespace.
+     *      Only references matching any of the given patterns are displayed.
      * @param headsOnly
      *      Limit to only refs/heads.
      * @param tagsOnly

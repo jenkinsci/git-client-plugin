@@ -14,6 +14,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.eclipse.jgit.lib.ObjectId;
@@ -36,6 +37,23 @@ import org.jenkinsci.plugins.gitclient.verifier.HostKeyVerifierFactory;
 abstract class LegacyCompatibleGitAPIImpl extends AbstractGitAPIImpl implements IGitAPI {
 
     private HostKeyVerifierFactory hostKeyFactory;
+
+    /**
+     * Splits a pattern argument into the patterns it holds. {@code git tag -l} and
+     * {@code git ls-remote} accept several patterns, and ref names cannot contain
+     * whitespace, so whitespace always separates two patterns. A value made only of
+     * whitespace is returned unchanged.
+     *
+     * @param patterns one or more patterns separated by whitespace
+     * @return the individual patterns
+     */
+    static List<String> splitPatterns(String patterns) {
+        String trimmed = patterns.trim();
+        if (trimmed.isEmpty()) {
+            return List.of(patterns);
+        }
+        return Arrays.asList(trimmed.split("\\s+"));
+    }
 
     /**
      * isBareRepository.

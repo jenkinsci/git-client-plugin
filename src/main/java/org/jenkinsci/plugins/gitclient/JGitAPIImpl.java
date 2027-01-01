@@ -999,9 +999,11 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
             throw new GitException("unsupported protocol in URL " + url);
         }
         Map<String, ObjectId> references = new HashMap<>();
-        String regexPattern = null;
+        List<String> regexPatterns = new ArrayList<>();
         if (pattern != null) {
-            regexPattern = createRefRegexFromGlob(pattern);
+            for (String glob : splitPatterns(pattern)) {
+                regexPatterns.add(createRefRegexFromGlob(glob));
+            }
         }
         try (Repository repo = openDummyRepository()) {
             LsRemoteCommand lsRemote = new LsRemoteCommand(repo);
@@ -1019,11 +1021,7 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
             for (final Ref r : refs) {
                 final String refName = r.getName();
                 final ObjectId refObjectId = r.getPeeledObjectId() != null ? r.getPeeledObjectId() : r.getObjectId();
-                if (regexPattern != null) {
-                    if (refName.matches(regexPattern)) {
-                        references.put(refName, refObjectId);
-                    }
-                } else {
+                if (regexPatterns.isEmpty() || regexPatterns.stream().anyMatch(refName::matches)) {
                     references.put(refName, refObjectId);
                 }
             }
