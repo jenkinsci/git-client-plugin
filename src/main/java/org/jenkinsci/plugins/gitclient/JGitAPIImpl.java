@@ -52,6 +52,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -1450,7 +1451,8 @@ public class JGitAPIImpl extends LegacyCompatibleGitAPIImpl {
             for (RevCommit p : commit.getParents()) {
                 pw.printf("parent %s\n", p.name());
             }
-            FastDateFormat iso = FastDateFormat.getInstance(ISO_8601);
+            // Locale.ROOT keeps the Gregorian calendar; th-TH would write Buddhist years
+            FastDateFormat iso = FastDateFormat.getInstance(ISO_8601, Locale.ROOT);
             PersonIdent a = commit.getAuthorIdent();
             pw.printf("author %s <%s> %s\n", a.getName(), a.getEmailAddress(), iso.format(a.getWhen()));
             PersonIdent c = commit.getCommitterIdent();
