@@ -260,4 +260,25 @@ class SmartCredentialsProviderTest {
         assertTrue(provider.get(gitURISlash, username, password));
         assertTrue(provider.get(gitURIShort, username, password));
     }
+
+    @Test
+    void testGetWithNullUriAndSpecificCredentialsReturnsFalse() {
+        SmartCredentialsProvider provider = new SmartCredentialsProvider(TaskListener.NULL);
+        StandardUsernamePasswordCredentials credentials =
+                new StandardUsernamePasswordCredentialsImpl("user", Secret.fromString("secret"));
+        provider.addCredentials("https://example.com/repo.git", credentials);
+
+        assertFalse(provider.get(null, new CredentialItem.Username(), new CredentialItem.Password()));
+    }
+
+    @Test
+    void testGetWithHostlessFileUriDoesNotThrowNpe() throws Exception {
+        SmartCredentialsProvider provider = new SmartCredentialsProvider(TaskListener.NULL);
+        StandardUsernamePasswordCredentials credentials =
+                new StandardUsernamePasswordCredentialsImpl("user", Secret.fromString("secret"));
+        provider.addCredentials("file:///tmp/repo1", credentials);
+
+        assertFalse(provider.get(
+                new URIish("file:///tmp/repo2"), new CredentialItem.Username(), new CredentialItem.Password()));
+    }
 }
